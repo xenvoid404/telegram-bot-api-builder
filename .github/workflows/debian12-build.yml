@@ -1,0 +1,65 @@
+name: Build Telegram Bot API (Debian 12)
+
+on:
+  workflow_dispatch: # Jalankan manual kapan pun butuh update versi baru
+    inputs:
+      release_tag:
+        description: 'Tag versi rilis (contoh: v10.5-bookworm)'
+        required: true
+        default: 'v10.5-bookworm'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Kunci utama stabilitas: compile di lingkungan yang sama persis dengan OS VPS
+    container:
+      image: debian:bookworm
+
+    steps:
+      - name: Install Build Dependencies
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends \
+            ca-certificates \
+            git \
+            make \
+            cmake \
+            gperf \
+            clang \
+            libc++-dev \
+            libc++abi-dev \
+            libssl-dev \
+            zlib1g-dev \
+            binutils
+
+      - name: Clone Official Telegram Bot API Repository
+        run: |
+          git clone --recursive --depth 1 https://github.com/tdlib/telegram-bot-api.git
+
+      - name: Configure & Compile (Release Mode + libc++)
+        working-directory: telegram-bot-api
+        run: |
+          mkdir build && cd build
+          CXXFLAGS="-stdlib=libc++" CC=/usr/bin/clang CXX=/usr/bin/clang++ \
+            cmake -DCMAKE_BUILD_TYPE=Release ..
+          cmake --build . --target telegram-bot-api -j$(nproc)
+
+      - name: Strip Debug Symbols & Package Binary
+        working-directory: telegram-bot-api/build
+        run: |
+          # Hapus simbol debug agar ukuran binary jauh lebih kecil & hemat RAM
+          strip telegram-bot-api
+          ./telegram-bot-api --version
+          tar -czf telegram-bot-api-debian12-x64.tar.gz telegram-bot-api
+          sha256sum telegram-bot-api-debian12-x64.tar.gz > checksums.txt
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: Telegram Bot API (${{ inputs.release_tag }})
+          files: |
+            telegram-bot-api/build/telegram-bot-api-debian12-x64.tar.gz
+            telegram-bot-api/build/checksums.txt
